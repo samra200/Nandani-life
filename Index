@@ -1,0 +1,1244 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project 2 - Goods In</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+
+<style>
+body {
+  font-family: Arial;
+  text-align: center;
+  margin: 15px;
+}
+input,button,select {
+  padding: 10px;
+  margin: 5px;
+  box-sizing: border-box;
+}
+input,select {
+  text-transform: uppercase;
+}
+button {
+  cursor: pointer;
+}
+.table-container {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 20px;
+  min-width: 1150px;
+}
+th,td {
+  border: 1px solid black;
+  padding: 8px;
+  vertical-align: middle;
+}
+th {
+  background: #f4f4f4;
+}
+.total-box {
+  margin-top: 10px;
+  font-weight: bold;
+}
+.row-actions {
+  white-space: nowrap;
+}
+.row-actions button {
+  margin: 2px;
+  padding: 6px 10px;
+}
+.cell-input {
+  width: 95%;
+  text-transform: uppercase;
+}
+#app {
+  display: none;
+}
+#loginBox {
+  max-width: 400px;
+  margin: 70px auto;
+  padding: 20px;
+  border: 1px solid #ccc;
+  border-radius: 10px;
+}
+#loginBox input {
+  width: 95%;
+}
+#syncStatus {
+  padding: 8px;
+  margin: 10px;
+  border-radius: 5px;
+  background: #eee;
+  font-size: 13px;
+}
+@media(max-width:600px) {
+  input,button,select {
+    max-width: 95%;
+  }
+}
+</style>
+</head>
+
+<body>
+
+<h2>PROJECT 2 - GOODS IN</h2>
+
+<!-- LOGIN -->
+<div id="loginBox">
+  <h3>Firebase Login</h3>
+  <input type="email" id="emailInput"
+         placeholder="Email" autocomplete="username">
+  <input type="password" id="passwordInput"
+         placeholder="Password" autocomplete="current-password">
+  <br>
+  <button onclick="login()">Login</button>
+  <p id="loginMessage"></p>
+</div>
+
+<!-- MAIN APP -->
+<div id="app">
+
+  <div id="syncStatus">Connecting...</div>
+
+  <button onclick="logout()">Logout</button>
+
+  <hr>
+
+  <input type="date" id="dateInput">
+  <input list="villageList" id="villageInput" placeholder="Village">
+  <datalist id="villageList"></datalist>
+
+  <input type="number" id="weightInput" placeholder="Weight">
+  <input type="number" id="receiptInput" placeholder="Receipt No">
+
+  <input list="carList" id="carInput" placeholder="Car No">
+  <datalist id="carList"></datalist>
+
+  <input list="sellerList" id="sellerInput" placeholder="Seller">
+
+  <datalist id="sellerList">
+    <option value="SAMRA GADHVI">
+    <option value="MUNNA BHAI">
+    <option value="CHETAN BHAI">
+  </datalist>
+
+  <br>
+
+  <button onclick="addData()">Add</button>
+  <button onclick="downloadExcel()">Download Excel</button>
+  <button onclick="backupData()">Backup JSON</button>
+  <button onclick="restoreData()">Restore JSON</button>
+  <button onclick="verifyPassword(clearData)">Clear All</button>
+
+  <br><br>
+
+  <input type="text" id="searchInput"
+         placeholder="Search or #exclude"
+         oninput="renderTable()">
+
+  <input type="date" id="fromDate"
+         onchange="renderTable()">
+
+  <input type="date" id="toDate"
+         onchange="renderTable()">
+
+  <div class="total-box">
+    Total: <span id="totalFiltered">0</span> |
+    Godown Left: <span id="godownLeft">0</span> |
+    Entries: <span id="entryCount">0</span>
+  </div>
+
+  <div class="table-container">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Village</th>
+          <th>Weight</th>
+          <th>Receipt</th>
+          <th>Car</th>
+          <th>Seller</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="dataList"></tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+
+// ==================================
+// FIREBASE CONFIGURATION
+// ==================================
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCHuiFf74oM0NLELxfenxvdOiX4Bd0B-18",
+  authDomain: "gadhvi-goods-in-c25ea.firebaseapp.com",
+  databaseURL: "https://gadhvi-goods-in-c25ea-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "gadhvi-goods-in-c25ea",
+  storageBucket: "gadhvi-goods-in-c25ea.firebasestorage.app",
+  messagingSenderId: "1099101250569",
+  appId: "1:1099101250569:web:db42bfa88ae502af7304d8"
+};
+
+firebase.initializeApp(firebaseConfig);
+
+const auth = firebase.auth();
+const database = firebase.database();
+
+const STORAGE_KEY = "project2Data";
+const SELLER_MEMORY_KEY = "project2LastSeller";
+const QUEUE_KEY = "project2PendingOps";
+const MIGRATION_KEY = "project2FirebaseMigrated";
+
+const PASSWORD = "3532";
+const DEFAULT_SELLER = "SAMRA GADHVI";
+
+let entriesRef = null;
+let dataListener = null;
+let editingId = null;
+let nextId = Date.now();
+let villageListData = [];
+
+let currentUser = null;
+let isReady = false;
+let flushing = false;
+
+const villageOrder = [
+  "GODOWN",
+  "MUNDRA",
+  "SADAU",
+  "KAPAYA",
+  "BAROI",
+  "VANDH",
+  "GOYAR",
+  "SHEKHADIYA",
+  "LUNI",
+  "RAGA",
+  "HAMIRAMORA",
+  "MANGRA",
+  "BORANA"
+];
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+// ==================================
+// DATE
+// ==================================
+
+function getToday() {
+  const d = new Date();
+  const offset = d.getTimezoneOffset();
+  return new Date(d.getTime() - offset * 60000)
+    .toISOString().split("T")[0];
+}
+
+// ==================================
+// LOCAL STORAGE
+// ==================================
+
+function makeId() {
+  nextId = Math.max(nextId + 1, Date.now());
+  return String(nextId);
+}
+
+function normalizeRow(row) {
+  if (Array.isArray(row)) {
+    return {
+      id: String(row[6] || makeId()),
+      date: row[0] || "",
+      village: row[1] || "",
+      weight: row[2] || "",
+      receipt: row[3] || "",
+      car: row[4] || "",
+      seller: row[5] || DEFAULT_SELLER
+    };
+  }
+
+  row = row || {};
+
+  return {
+    id: String(row.id || makeId()),
+    date: row.date || "",
+    village: row.village || "",
+    weight: row.weight || "",
+    receipt: row.receipt || "",
+    car: row.car || "",
+    seller: row.seller || DEFAULT_SELLER
+  };
+}
+
+function toArray(row) {
+  return [
+    row.date || "",
+    row.village || "",
+    row.weight || "",
+    row.receipt || "",
+    row.car || "",
+    row.seller || DEFAULT_SELLER,
+    String(row.id)
+  ];
+}
+
+function getData() {
+  try {
+    const raw = JSON.parse(
+      localStorage.getItem(STORAGE_KEY) || "[]"
+    );
+
+    return Array.isArray(raw)
+      ? raw.map(normalizeRow)
+      : [];
+  } catch(e) {
+    return [];
+  }
+}
+
+function saveData(data) {
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify(data.map(toArray))
+  );
+}
+
+function getQueue() {
+  try {
+    const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+    return Array.isArray(q) ? q : [];
+  } catch(e) {
+    return [];
+  }
+}
+
+function saveQueue(queue) {
+  localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+}
+
+// ==================================
+// VILLAGES
+// ==================================
+
+function loadVillageList() {
+  const list = $("villageList");
+  list.innerHTML = "";
+
+  const all = [...new Set([
+    ...villageOrder,
+    ...villageListData
+  ])];
+
+  all.forEach(v => {
+    const opt = document.createElement("option");
+    opt.value = v;
+    list.appendChild(opt);
+  });
+}
+
+// ==================================
+// FIREBASE LOGIN
+// ==================================
+
+async function login() {
+  const email = $("emailInput").value.trim();
+  const password = $("passwordInput").value;
+
+  if (!email || !password) {
+    alert("Enter email and password");
+    return;
+  }
+
+  $("loginMessage").textContent = "Logging in...";
+
+  try {
+    await auth.signInWithEmailAndPassword(email, password);
+  } catch(error) {
+    $("loginMessage").textContent = error.message;
+  }
+}
+
+async function logout() {
+  await auth.signOut();
+}
+
+auth.onAuthStateChanged(async user => {
+
+  currentUser = user;
+  isReady = false;
+
+  if (dataListener && entriesRef) {
+    entriesRef.off("value", dataListener);
+    dataListener = null;
+  }
+
+  if (!user) {
+    $("loginBox").style.display = "block";
+    $("app").style.display = "none";
+    $("loginMessage").textContent = "";
+    setStatus("Logged out");
+    entriesRef = null;
+    return;
+  }
+
+  $("loginBox").style.display = "none";
+  $("app").style.display = "block";
+
+  entriesRef = database.ref("project2/entries");
+
+  setStatus("Preparing your data...");
+
+  try {
+    await migrateLocalData();
+
+    if (currentUser !== user) return;
+
+    startRealtimeSync();
+
+    isReady = true;
+
+    $("dateInput").value = getToday();
+    $("fromDate").value = getToday();
+    $("toDate").value = getToday();
+
+    $("sellerInput").value = getLastSeller();
+
+    loadVillageList();
+    renderTable();
+
+    flushQueue();
+
+  } catch(error) {
+    setStatus("Connection error: " + error.message);
+  }
+});
+
+// ==================================
+// LOCAL DATA MIGRATION
+// ==================================
+
+async function migrateLocalData() {
+
+  if (localStorage.getItem(MIGRATION_KEY) === "yes") {
+    return;
+  }
+
+  setStatus("Migrating existing local entries...");
+
+  const localData = getData();
+
+  const localMap = {};
+
+  localData.forEach(row => {
+    localMap[String(row.id)] = row;
+  });
+
+  // Merge existing local records without replacing
+  // records already stored in Firebase.
+
+  await entriesRef.transaction(current => {
+
+    current = current || {};
+
+    Object.keys(localMap).forEach(id => {
+
+      if (!current[id]) {
+        current[id] = localMap[id];
+      }
+
+    });
+
+    return current;
+
+  });
+
+  localStorage.setItem(MIGRATION_KEY, "yes");
+}
+
+// ==================================
+// REALTIME SYNCHRONIZATION
+// ==================================
+
+function startRealtimeSync() {
+
+  if (dataListener) {
+    entriesRef.off("value", dataListener);
+  }
+
+  dataListener = snapshot => {
+
+    const remote = snapshot.val() || {};
+
+    let data = Object.values(remote).map(normalizeRow);
+
+    // Apply locally queued changes over remote data.
+    // This prevents unsynchronized offline changes
+    // from disappearing.
+
+    const pending = getQueue();
+
+    pending.forEach(op => {
+
+      if (op.type === "delete") {
+        data = data.filter(r => r.id !== op.id);
+      }
+
+      if (op.type === "upsert") {
+        data = data.filter(r => r.id !== op.row.id);
+        data.push(normalizeRow(op.row));
+      }
+
+    });
+
+    saveData(data);
+
+    data.forEach(row => {
+      if (row.village &&
+          !villageListData.includes(row.village)) {
+        villageListData.push(row.village);
+      }
+    });
+
+    loadVillageList();
+    renderTable();
+
+    if (pending.length === 0) {
+      setStatus("Connected - All data synchronized");
+    } else {
+      setStatus("Connected - Pending changes: " + pending.length);
+    }
+
+  };
+
+  entriesRef.on("value", dataListener, error => {
+    setStatus("Sync error: " + error.message);
+  });
+
+}
+
+// ==================================
+// SYNC QUEUE
+// ==================================
+
+function queueOperation(operation) {
+
+  const queue = getQueue();
+
+  queue.push(operation);
+
+  saveQueue(queue);
+
+  setStatus("Saved locally - Waiting for sync");
+
+  if (navigator.onLine) {
+    flushQueue();
+  }
+}
+
+async function flushQueue() {
+
+  if (flushing || !entriesRef || !currentUser ||
+      !navigator.onLine) {
+    return;
+  }
+
+  flushing = true;
+
+  try {
+
+    while (true) {
+
+      const queue = getQueue();
+
+      if (!queue.length) break;
+
+      const op = queue[0];
+
+      if (op.type === "upsert") {
+
+        await entriesRef.child(String(op.row.id))
+          .set(op.row);
+
+      } else if (op.type === "delete") {
+
+        await entriesRef.child(String(op.id))
+          .remove();
+
+      }
+
+      const updatedQueue = getQueue();
+
+      updatedQueue.shift();
+
+      saveQueue(updatedQueue);
+
+    }
+
+    setStatus("Connected - All data synchronized");
+
+  } catch(error) {
+
+    setStatus("Sync pending: " + error.message);
+
+  } finally {
+
+    flushing = false;
+
+    if (navigator.onLine && getQueue().length) {
+      setTimeout(() => flushQueue(), 1000);
+    }
+
+  }
+
+}
+
+window.addEventListener("online", () => {
+  setStatus("Internet restored - Synchronizing...");
+  flushQueue();
+});
+
+window.addEventListener("offline", () => {
+  setStatus("Offline - Changes saved locally");
+});
+
+// ==================================
+// SELLER MEMORY
+// ==================================
+
+function getLastSeller() {
+  return localStorage.getItem(SELLER_MEMORY_KEY)
+    || DEFAULT_SELLER;
+}
+
+function setLastSeller(seller) {
+  if (seller && seller.trim()) {
+    localStorage.setItem(
+      SELLER_MEMORY_KEY,
+      seller.trim().toUpperCase()
+    );
+  }
+}
+
+// ==================================
+// ADD DATA
+// ==================================
+
+function addData() {
+
+  if (!isReady) {
+    alert("Please wait for Firebase connection");
+    return;
+  }
+
+  const data = getData();
+
+  const date = $("dateInput").value;
+  const village = $("villageInput").value.trim().toUpperCase();
+  const weight = $("weightInput").value.trim();
+  const receipt = $("receiptInput").value.trim();
+  const car = $("carInput").value.trim().toUpperCase();
+  const seller = $("sellerInput").value.trim().toUpperCase()
+    || getLastSeller();
+
+  if (!date || !weight) {
+    alert("Date and Weight required");
+    return;
+  }
+
+  if (receipt && data.some(r =>
+      String(r.receipt || "") === receipt)) {
+    alert("Duplicate receipt!");
+    return;
+  }
+
+  if (village && !villageListData.includes(village)) {
+    villageListData.push(village);
+    loadVillageList();
+  }
+
+  const row = {
+    id: makeId(),
+    date,
+    village,
+    weight,
+    receipt,
+    car,
+    seller
+  };
+
+  data.push(row);
+  saveData(data);
+
+  queueOperation({
+    type: "upsert",
+    row
+  });
+
+  setLastSeller(seller);
+
+  $("villageInput").value = "";
+  $("weightInput").value = "";
+  $("receiptInput").value = "";
+  $("carInput").value = "";
+  $("sellerInput").value = seller;
+
+  renderTable();
+}
+
+// ==================================
+// SORTING
+// ==================================
+
+function sortData(data) {
+
+  return data.sort((a,b) => {
+
+    if (a.date !== b.date) {
+      return a.date.localeCompare(b.date);
+    }
+
+    let va = villageOrder.indexOf(a.village);
+    let vb = villageOrder.indexOf(b.village);
+
+    if (va === -1) va = 999;
+    if (vb === -1) vb = 999;
+
+    if (va !== vb) return va - vb;
+
+    return Number(a.receipt || 0) -
+           Number(b.receipt || 0);
+
+  });
+
+}
+
+// ==================================
+// SEARCH
+// ==================================
+
+function getFilteredData() {
+
+  const data = sortData(getData());
+
+  const search = $("searchInput").value
+    .toLowerCase().trim();
+
+  const words = search.split(" ").filter(Boolean);
+
+  const includeWords = words.filter(
+    w => !w.startsWith("#")
+  );
+
+  const excludeWords = words.filter(
+    w => w.startsWith("#")
+  ).map(w => w.substring(1));
+
+  return data.filter(row => {
+
+    const text = [
+      row.date,
+      row.village,
+      row.weight,
+      row.receipt,
+      row.car,
+      row.seller
+    ].join(" ").toLowerCase();
+
+    if (includeWords.length) {
+      const found = includeWords.some(
+        word => text.includes(word)
+      );
+
+      if (!found) return false;
+    }
+
+    for (const word of excludeWords) {
+      if (text.includes(word)) return false;
+    }
+
+    if ($("fromDate").value &&
+        row.date < $("fromDate").value) {
+      return false;
+    }
+
+    if ($("toDate").value &&
+        row.date > $("toDate").value) {
+      return false;
+    }
+
+    return true;
+
+  });
+
+}
+
+// ==================================
+// DISPLAY TABLE
+// ==================================
+
+function renderTable() {
+
+  const tbody = $("dataList");
+  tbody.innerHTML = "";
+
+  const filtered = getFilteredData();
+
+  filtered.forEach(row => {
+
+    const tr = document.createElement("tr");
+    tr.dataset.id = row.id;
+
+    if (editingId === row.id) {
+
+      const fields = [
+        row.date,
+        row.village,
+        row.weight,
+        row.receipt,
+        row.car,
+        row.seller
+      ];
+
+      fields.forEach((cell,i) => {
+
+        const td = document.createElement("td");
+        const input = document.createElement("input");
+
+        input.className = "cell-input";
+        input.value = cell || "";
+
+        if (i === 0) input.type = "date";
+
+        td.appendChild(input);
+        tr.appendChild(td);
+
+      });
+
+      const actionTd = document.createElement("td");
+      actionTd.className = "row-actions";
+
+      const saveBtn = document.createElement("button");
+      saveBtn.textContent = "Save";
+      saveBtn.onclick = () => saveRowEdit(row.id);
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.textContent = "Cancel";
+
+      cancelBtn.onclick = () => {
+        editingId = null;
+        renderTable();
+      };
+
+      actionTd.appendChild(saveBtn);
+      actionTd.appendChild(cancelBtn);
+
+      tr.appendChild(actionTd);
+
+    } else {
+
+      const values = [
+        row.date,
+        row.village,
+        row.weight,
+        row.receipt,
+        row.car,
+        row.seller
+      ];
+
+      values.forEach(cell => {
+
+        const td = document.createElement("td");
+        td.textContent = cell || "";
+        tr.appendChild(td);
+
+      });
+
+      const actionTd = document.createElement("td");
+      actionTd.className = "row-actions";
+
+      const editBtn = document.createElement("button");
+      editBtn.textContent = "Edit";
+
+      editBtn.onclick = () => {
+        editingId = row.id;
+        renderTable();
+      };
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.textContent = "Delete";
+      deleteBtn.onclick = () => deleteRow(row.id);
+
+      actionTd.appendChild(editBtn);
+      actionTd.appendChild(deleteBtn);
+
+      tr.appendChild(actionTd);
+
+    }
+
+    tbody.appendChild(tr);
+
+  });
+
+  updateTotals();
+}
+
+// ==================================
+// EDIT DATA
+// ==================================
+
+function saveRowEdit(id) {
+
+  if (!isReady) return;
+
+  const data = getData();
+
+  const index = data.findIndex(r => r.id === id);
+
+  if (index === -1) return;
+
+  const target = document.querySelector(
+    '#dataList tr[data-id="' + id + '"]'
+  );
+
+  if (!target) return;
+
+  const inputs = target.querySelectorAll("input");
+
+  const newRow = {
+
+    id,
+
+    date: inputs[0].value.trim(),
+
+    village: inputs[1].value.trim().toUpperCase(),
+
+    weight: inputs[2].value.trim(),
+
+    receipt: inputs[3].value.trim(),
+
+    car: inputs[4].value.trim().toUpperCase(),
+
+    seller: inputs[5].value.trim().toUpperCase()
+      || DEFAULT_SELLER
+
+  };
+
+  if (!newRow.date || !newRow.weight) {
+    alert("Date and Weight required");
+    return;
+  }
+
+  if (newRow.receipt && data.some((r,i) =>
+      i !== index &&
+      String(r.receipt || "") === newRow.receipt)) {
+
+    alert("Duplicate receipt!");
+    return;
+  }
+
+  data[index] = newRow;
+
+  saveData(data);
+
+  if (newRow.village &&
+      !villageListData.includes(newRow.village)) {
+    villageListData.push(newRow.village);
+  }
+
+  setLastSeller(newRow.seller);
+
+  queueOperation({
+    type: "upsert",
+    row: newRow
+  });
+
+  editingId = null;
+
+  loadVillageList();
+  renderTable();
+}
+
+// ==================================
+// DELETE DATA
+// ==================================
+
+function deleteRow(id) {
+
+  if (!confirm("Delete this row?")) return;
+
+  let data = getData();
+
+  data = data.filter(r => r.id !== id);
+
+  saveData(data);
+
+  queueOperation({
+    type: "delete",
+    id
+  });
+
+  editingId = null;
+
+  renderTable();
+}
+
+// ==================================
+// TOTALS
+// ==================================
+
+function updateTotals() {
+
+  const filtered = getFilteredData();
+
+  const total = filtered.reduce(
+    (sum,row) => sum + (parseFloat(row.weight) || 0),
+    0
+  );
+
+  $("totalFiltered").textContent = total;
+  $("entryCount").textContent = filtered.length;
+
+  calculateGodownLeft();
+}
+
+function calculateGodownLeft() {
+
+  const p2 = getData();
+
+  const godown = p2
+    .filter(r => r.village === "GODOWN")
+    .reduce(
+      (sum,row) => sum + (parseFloat(row.weight) || 0),
+      0
+    );
+
+  // Project 1 is read-only here.
+  const p1 = JSON.parse(
+    localStorage.getItem("dataList") || "[]"
+  );
+
+  const outTotal = Array.isArray(p1)
+    ? p1.reduce(
+        (sum,row) => sum + (parseFloat(row[2]) || 0),
+        0
+      )
+    : 0;
+
+  $("godownLeft").textContent = godown - outTotal;
+}
+
+// ==================================
+// CLEAR ALL
+// ==================================
+
+function verifyPassword(callback) {
+
+  const p = prompt("Password:");
+
+  if (p === PASSWORD) {
+    callback();
+  } else {
+    alert("Wrong password");
+  }
+
+}
+
+function clearData() {
+
+  if (!confirm(
+    "Delete ALL Project 2 records from both phones?"
+  )) return;
+
+  const data = getData();
+
+  data.forEach(row => {
+
+    queueOperation({
+      type: "delete",
+      id: row.id
+    });
+
+  });
+
+  saveData([]);
+
+  editingId = null;
+
+  renderTable();
+}
+
+// ==================================
+// EXCEL EXPORT
+// ==================================
+
+function downloadExcel() {
+
+  const rows = getFilteredData();
+
+  const ws = XLSX.utils.aoa_to_sheet([
+
+    ["Date","Village","Weight","Receipt","Car","Seller"],
+
+    ...rows.map(r => [
+      r.date,
+      r.village,
+      r.weight,
+      r.receipt,
+      r.car,
+      r.seller
+    ])
+
+  ]);
+
+  const wb = XLSX.utils.book_new();
+
+  XLSX.utils.book_append_sheet(wb,ws,"Data");
+
+  XLSX.writeFile(wb,"project2.xlsx");
+
+}
+
+// ==================================
+// JSON BACKUP
+// ==================================
+
+function backupData() {
+
+  const blob = new Blob(
+    [JSON.stringify(getData(),null,2)],
+    {type:"application/json"}
+  );
+
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+
+  a.href = url;
+  a.download = "project2-backup.json";
+  a.click();
+
+  URL.revokeObjectURL(url);
+
+}
+
+function restoreData() {
+
+  const fileInput = document.createElement("input");
+
+  fileInput.type = "file";
+  fileInput.accept = ".json,application/json";
+
+  fileInput.onchange = () => {
+
+    const file = fileInput.files[0];
+
+    if (!file) return;
+
+    const reader = new FileReader();
+
+    reader.onload = () => {
+
+      try {
+
+        const imported = JSON.parse(reader.result);
+
+        if (!Array.isArray(imported)) {
+          throw new Error("Invalid backup file");
+        }
+
+        const existing = getData();
+
+        const merged = [...existing];
+
+        imported.forEach(item => {
+
+          const row = normalizeRow(item);
+
+          if (!merged.some(r => r.id === row.id)) {
+            merged.push(row);
+          }
+
+        });
+
+        saveData(merged);
+
+        imported.forEach(item => {
+
+          const row = normalizeRow(item);
+
+          if (!existing.some(r => r.id === row.id)) {
+
+            queueOperation({
+              type: "upsert",
+              row
+            });
+
+          }
+
+        });
+
+        renderTable();
+
+        alert("Backup restored successfully");
+
+      } catch(error) {
+
+        alert("Invalid backup file: " + error.message);
+
+      }
+
+    };
+
+    reader.readAsText(file);
+
+  };
+
+  fileInput.click();
+
+}
+
+// ==================================
+// STATUS
+// ==================================
+
+function setStatus(message) {
+  $("syncStatus").textContent = message;
+}
+
+// ==================================
+// INPUT EVENTS
+// ==================================
+
+$("villageInput").addEventListener("change", () => {
+  $("weightInput").focus();
+});
+
+$("sellerInput").addEventListener("change", () => {
+  setLastSeller($("sellerInput").value);
+});
+
+$("carInput").addEventListener("change", () => {
+
+  if ($("dateInput").value && $("weightInput").value) {
+    addData();
+  }
+
+});
+
+</script>
+
+</body>
+</html>
